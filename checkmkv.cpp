@@ -13,8 +13,11 @@
 #include <cctype>
 #include <filesystem>
 #include <iostream>
+#include <set>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -118,7 +121,13 @@ static void printDetails(const TagLib::Matroska::File &mkv) {
     }
 }
 
-static bool checkFile(const fs::path &path, bool details) {
+using SeenFiles = std::set<std::pair<dev_t, ino_t>>;
+
+static bool checkFile(const fs::path &path, bool details, SeenFiles &seen) {
+    struct stat info;
+    if (::stat(path.c_str(), &info) == 0 && !seen.emplace(info.st_dev, info.st_ino).second)
+        return true;
+
     Diagnostics diagnostics;
     TagLib::setDebugListener(&diagnostics);
     TagLib::FileStream stream(path.c_str(), true);
@@ -159,7 +168,7 @@ static bool checkFile(const fs::path &path, bool details) {
     return valid;
 }
 
-static bool scanDirectory(const fs::path &dir, bool recursive, bool details) {
+static bool scanDirectory(const fs::path &dir, bool recursive, bool details, SeenFiles &seen) {
     bool valid = true;
     std::error_code error;
     fs::directory_iterator it(dir, error), end;
@@ -170,11 +179,11 @@ static bool scanDirectory(const fs::path &dir, bool recursive, bool details) {
             std::cerr << path.string() << ": " << error.message() << '\n';
             valid = false;
         } else if (recursive && fs::is_directory(status)) {
-            if (!scanDirectory(path, recursive, details)) valid = false;
+            if (!scanDirectory(path, recursive, details, seen)) valid = false;
         } else if (fs::is_regular_file(status)) {
             auto ext = path.extension().string();
             for (char &c : ext) c = std::tolower(static_cast<unsigned char>(c));
-            if (ext == ".mkv" && !checkFile(path, details)) valid = false;
+            if (ext == ".mkv" && !checkFile(path, details, seen)) valid = false;
         }
     }
     if (error) {
@@ -200,12 +209,13 @@ int main(int argc, char **argv) {
     }
 
     int result = 0;
+    SeenFiles seen;
     for (int i = first; i < argc; ++i) {
         const fs::path path = argv[i];
         std::error_code error;
         if (fs::is_directory(path, error)) {
-            if (!scanDirectory(path, recursive, details)) result = 1;
-        } else if (!checkFile(path, details)) {
+            if (!scanDirectory(path, recursive, details, seen)) result = 1;
+        } else if (!checkFile(path, details, seen)) {
             result = 1;
         }
     }

@@ -44,6 +44,10 @@ Use `--recursive` to include subdirectories. Scans match `.mkv` regardless
 of case and skip symbolic links. You can mix directories and individual
 files. Explicit files are checked regardless of extension.
 
+Each run checks a file only once, even if it appears through hard links,
+explicit symbolic links, repeated arguments or overlapping directory scans.
+The output shows the first path checked.
+
 The exit status is 1 if any file is invalid or a scan fails, and 0 otherwise.
 An `INVALID` result from TagLib alone does not prove the video is damaged
 or unplayable.
