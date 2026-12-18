@@ -1,3 +1,4 @@
+#include "measurements.h"
 #include <matroskaattachedfile.h>
 #include <matroskachapter.h>
 #include <matroskachapteredition.h>
@@ -17,12 +18,43 @@
 
 namespace fs = std::filesystem;
 
+static void printMeasurements(const CheckMkv::Measurements &m, bool fast = false) {
+    const auto peak = [](const char *label, CheckMkv::Peak sample, const char *limit,
+                         bool width = false) {
+        std::cout << "    " << label << ": ";
+        if (sample.value < 0) std::cout << "n/a";
+        else if (width && sample.value == 9) std::cout << ">=9";
+        else std::cout << sample.value;
+        std::cout << " (limit " << limit << ")\n";
+    };
+
+    std::cout << (fast ? "  Fast scan measurements:\n" : "  Parser measurements:\n");
+    peak("Peak elements per recursive read", m.elements, "50,000");
+    peak("Peak children per parent", m.children, "50,000");
+    peak("Maximum nesting depth", m.depth, "64");
+    peak("Longest element ID in bytes", m.idBytes, "4", true);
+    peak("Longest size VINT in bytes", m.sizeBytes, "8", true);
+    peak("Chained SeekHead requests", m.seekHeads, "8 followed");
+    std::cout << "    Float sizes in bytes: ";
+    if (m.floatSizes.empty()) std::cout << "n/a";
+    for (auto size : m.floatSizes) {
+        if (size != *m.floatSizes.begin()) std::cout << ", ";
+        std::cout << size;
+    }
+    std::cout << " (allowed 0, 4, 8)\n";
+    peak("Segment scan window in bytes", m.scanWindow,
+         fast ? "524,288" : "full segment, 524,288 only in fast mode");
+}
+
 class Diagnostics : public TagLib::DebugListener {
 public:
     void printMessage(const TagLib::String &message) override {
         // Bound the output even if a malformed file triggers repeated errors.
-        if (count++ < 20) messages += "  " + message.to8Bit(true);
-        else if (count == 21) messages += "  Further TagLib messages omitted.\n";
+        if (count++ >= 20) {
+            if (count == 21) messages += "  Further TagLib messages omitted.\n";
+            return;
+        }
+        messages += "  " + message.to8Bit(true);
     }
 
     std::string messages;
@@ -90,7 +122,10 @@ static bool checkFile(const fs::path &path, bool details) {
     Diagnostics diagnostics;
     TagLib::setDebugListener(&diagnostics);
     TagLib::FileStream stream(path.c_str(), true);
+    CheckMkv::Measurements measurements;
+    if (details) CheckMkv::current = &measurements;
     TagLib::Matroska::File mkv(&stream);
+    CheckMkv::current = nullptr;
     bool valid = mkv.isValid();
 
     std::cout << (valid ? "VALID   " : "INVALID ")
@@ -101,6 +136,7 @@ static bool checkFile(const fs::path &path, bool details) {
             std::cout << (stream.isOpen() ? "  File opened. TagLib rejected the Matroska data.\n"
                                           : "  Could not open file for reading.\n");
         std::cout << diagnostics.messages;
+        printMeasurements(measurements);
 
         if (valid) {
             printDetails(mkv);
@@ -108,9 +144,13 @@ static bool checkFile(const fs::path &path, bool details) {
             // TagLib 2.3.2 limits Fast scans to 512 KiB and can skip cues.
             // Keep the original verdict even if this recovers metadata.
             TagLib::FileStream retry(path.c_str(), true);
+            CheckMkv::Measurements retryMeasurements;
+            CheckMkv::current = &retryMeasurements;
             TagLib::Matroska::File fast(&retry, true, TagLib::AudioProperties::Fast);
+            CheckMkv::current = nullptr;
+            printMeasurements(retryMeasurements, true);
             if (fast.isValid()) {
-                std::cout << "  Partial metadata from TagLib's fast scan:\n";
+                std::cout << "  Partial metadata from TagLib's fast scan (512 KiB scan limit):\n";
                 printDetails(fast);
             }
         }

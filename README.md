@@ -17,7 +17,7 @@ files, headers and library stay in `local/`. Subsequent builds reuse them
 offline. Make creates `~/bin` if needed and installs `~/bin/checkmkv`,
 replacing any previous copy.
 
-The build requires Make, a C++17 compiler, CMake, Ninja, curl, tar, shasum
+The build requires Make, a C++17 compiler, CMake, Ninja, curl, tar, patch, shasum
 and zlib development headers. No system TagLib installation is needed.
 
 | Command | Result |
@@ -26,7 +26,8 @@ and zlib development headers. No system TagLib installation is needed.
 | `make build` | Build `./checkmkv` without installing it. |
 | `make clean` | Remove `./checkmkv` and `local/`. Keep the installed command. |
 
-To build on another machine, copy `Makefile` and `checkmkv.cpp` into a
+To build on another machine, copy `Makefile`, `checkmkv.cpp`,
+`measurements.h` and `taglib-measurements.patch` into a
 fresh directory and run `make` there. CMake caches absolute paths, so
 leave the generated `local/` directory behind.
 
@@ -63,8 +64,23 @@ Matroska simple tags with their numeric target type, applicable UIDs,
 language and default flag. The same value can appear in both views.
 Binary tags and attachments show byte counts instead of their contents.
 
+For both valid and invalid files, `--details` reports the peak element
+count per recursive read, peak children per parent, deepest nesting,
+longest element ID and size VINT, chained SeekHead requests and observed
+float sizes alongside TagLib's limits. An `n/a` means the parser did not
+observe that field. A zero first byte indicates a width of at least 9 bytes.
+
+The build applies a local patch to collect these measurements without
+changing TagLib's checks. They describe the metadata TagLib examined,
+not every element in the file. Counts include the candidate that triggered
+a limit. For example, 50001 against a limit of 50,000 means TagLib found
+one more element than allowed and stopped that read.
+
 For invalid files, details distinguish an open failure from a parser
-failure and include TagLib's diagnostics. For files larger than 512 KiB
+failure and include TagLib's diagnostics. A fast retry has its own
+measurements and shows its segment scan window in bytes.
+
+For files larger than 512 KiB
 that opened but failed parsing, CheckMkv also tries TagLib's fast scan.
 This can skip the cue index and recover partial metadata. The original
 `INVALID` result and exit status 1 still apply.

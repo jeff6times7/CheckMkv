@@ -1,0 +1,112 @@
+--- a/ebmlmasterelement.cpp
++++ b/ebmlmasterelement.cpp
+@@ -18,6 +18,7 @@
+  *   http://www.mozilla.org/MPL/                                           *
+  ***************************************************************************/
+ 
++#include "measurements.h"
+ #include "ebmlmasterelement.h"
+ #include "ebmlvoidelement.h"
+ #include "ebmlutils.h"
+@@ -109,6 +110,11 @@
+   static constexpr int MAX_EBML_DEPTH = 64;
+   static constexpr int MAX_EBML_ELEMENT_COUNT = 50000;
+   static constexpr int MAX_EBML_ELEMENT_COUNT_PER_LEVEL = 50000;
++  if(auto *m = CheckMkv::current) {
++    m->depth.observe(depth);
++    m->elements.observe(elementCount);
++    m->children.observe(elements.size());
++  }
+   if(depth > MAX_EBML_DEPTH) {
+     debug("EBML: Maximum nesting depth exceeded");
+     return false;
+@@ -116,6 +122,11 @@
+   const offset_t maxOffset = file.tell() + dataSize;
+   std::unique_ptr<Element> element;
+   while((element = findNextElement(file, maxOffset))) {
++    // Include the candidate that triggered a limit, before TagLib rejects it.
++    if(auto *m = CheckMkv::current) {
++      m->elements.observe(elementCount + 1);
++      m->children.observe(elements.size() + 1);
++    }
+     if(elementCount >= MAX_EBML_ELEMENT_COUNT ||
+        elements.size() >= MAX_EBML_ELEMENT_COUNT_PER_LEVEL) {
+       debug("EBML: Maximum element count exceeded");
+--- a/ebmlutils.cpp
++++ b/ebmlutils.cpp
+@@ -18,6 +18,7 @@
+  *   http://www.mozilla.org/MPL/                                           *
+  ***************************************************************************/
+ 
++#include "measurements.h"
+ #include "ebmlutils.h"
+ 
+ #include <algorithm>
+@@ -58,6 +59,9 @@
+ unsigned int EBML::VINTSizeLength(uint8_t firstByte)
+ {
+   static_assert(maxSizeLength >= 1 && maxSizeLength <= 8);
++  auto *m = CheckMkv::current;
++  if(m && !firstByte)
++    (maxSizeLength == 4 ? m->idBytes : m->sizeBytes).observe(9); // At least 9.
+   if(!firstByte) {
+     debug("VINT with greater than 8 bytes not allowed");
+     return 0;
+@@ -68,6 +72,8 @@
+     numBytes++;
+     mask >>= 1;
+   }
++  if(m)
++    (maxSizeLength == 4 ? m->idBytes : m->sizeBytes).observe(numBytes);
+   if(numBytes > maxSizeLength) {
+     debug(Utils::formatString("VINT size length exceeds %i bytes", maxSizeLength));
+     return 0;
+--- a/ebmlfloatelement.cpp
++++ b/ebmlfloatelement.cpp
+@@ -23,6 +23,7 @@
+  *   http://www.mozilla.org/MPL/                                           *
+  ***************************************************************************/
+ 
++#include "measurements.h"
+ #include "ebmlfloatelement.h"
+ #include "ebmlutils.h"
+ #include "tbytevector.h"
+@@ -69,6 +70,8 @@
+ 
+ bool EBML::FloatElement::read(File &file)
+ {
++  if(auto *m = CheckMkv::current)
++    m->floatSizes.insert(dataSize);
+   const ByteVector buffer = file.readBlock(dataSize);
+   if(buffer.size() != dataSize) {
+     debug("Failed to read EBML Float element");
+--- a/ebmlmksegment.cpp
++++ b/ebmlmksegment.cpp
+@@ -18,6 +18,7 @@
+  *   http://www.mozilla.org/MPL/                                           *
+  ***************************************************************************/
+ 
++#include "measurements.h"
+ #include "ebmlmksegment.h"
+ 
+ #include <algorithm>
+@@ -85,6 +86,10 @@
+ {
+   const offset_t filePos = file.tell();
+   const offset_t maxOffset = filePos + dataSize;
++  if(auto *m = CheckMkv::current) {
++    m->scanWindow.observe(std::min(scanLimit, dataSize));
++    m->seekHeads.observe(0);
++  }
+   const offset_t maxScanOffset = filePos + std::min(scanLimit, dataSize);
+   // When scanLimit is less than dataSize, the caller has requested a
+   // fast/limited scan (e.g. AudioProperties::Fast).  In that case and if the
+@@ -135,6 +140,8 @@
+         const offset_t absoluteOffset = segDataOffset + relativeOffset;
+         switch(static_cast<Id>(idValue)) {
+         case Id::MkSeekHead: {
++          if(auto *m = CheckMkv::current)
++            m->seekHeads.observe(chainedSeekHeadsFollowed + 1);
+           if(chainedSeekHeadsFollowed++ >= MAX_CHAINED_SEEKHEADS)
+             break;
+           auto chained = readElementAt<Id::MkSeekHead, MkSeekHead>(

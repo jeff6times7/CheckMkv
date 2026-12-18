@@ -18,8 +18,10 @@ $(ARCHIVE):
 	echo "$(SHA256)  $@.part" | shasum -a 256 -c -
 	mv "$@.part" "$@"
 
-$(LIB): $(ARCHIVE) Makefile
+$(LIB): $(ARCHIVE) Makefile taglib-measurements.patch measurements.h
 	tar -xzf "$<" -C local
+	patch -d local/$(TAGLIB)/taglib/matroska/ebml -p1 < taglib-measurements.patch
+	cp measurements.h local/$(TAGLIB)/taglib/matroska/ebml/
 	cmake -S local/$(TAGLIB) -B local/build-$(VERSION) -G Ninja \
 		-DCMAKE_INSTALL_PREFIX="$(CURDIR)/local" -DCMAKE_INSTALL_LIBDIR=lib \
 		-DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
