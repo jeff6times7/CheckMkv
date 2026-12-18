@@ -168,22 +168,38 @@ static bool checkFile(const fs::path &path, bool details, SeenFiles &seen) {
     return valid;
 }
 
-static bool scanDirectory(const fs::path &dir, bool recursive, bool details, SeenFiles &seen) {
+struct Options {
+    bool details = false;
+    bool recursive = false;
+    bool hidden = false;
+};
+
+static bool isHidden(const fs::path &path) {
+    for (const auto &part : path) {
+        const auto &name = part.native();
+        if (!name.empty() && name.front() == '.' && name != "." && name != "..")
+            return true;
+    }
+    return false;
+}
+
+static bool scanDirectory(const fs::path &dir, const Options &options, SeenFiles &seen) {
     bool valid = true;
     std::error_code error;
     fs::directory_iterator it(dir, error), end;
     for (; it != end; it.increment(error)) {
         const auto &path = it->path();
+        if (!options.hidden && isHidden(path.filename())) continue;
         const auto status = it->symlink_status(error);
         if (error) {
             std::cerr << path.string() << ": " << error.message() << '\n';
             valid = false;
-        } else if (recursive && fs::is_directory(status)) {
-            if (!scanDirectory(path, recursive, details, seen)) valid = false;
+        } else if (options.recursive && fs::is_directory(status)) {
+            if (!scanDirectory(path, options, seen)) valid = false;
         } else if (fs::is_regular_file(status)) {
             auto ext = path.extension().string();
             for (char &c : ext) c = std::tolower(static_cast<unsigned char>(c));
-            if (ext == ".mkv" && !checkFile(path, details, seen)) valid = false;
+            if (ext == ".mkv" && !checkFile(path, options.details, seen)) valid = false;
         }
     }
     if (error) {
@@ -194,8 +210,7 @@ static bool scanDirectory(const fs::path &dir, bool recursive, bool details, See
 }
 
 int main(int argc, char **argv) {
-    bool details = false;
-    bool recursive = false;
+    Options options;
     int first = 1;
     for (; first < argc; ++first) {
         const std::string_view arg = argv[first];
@@ -203,8 +218,9 @@ int main(int argc, char **argv) {
             ++first;
             break;
         }
-        if (arg == "-d" || arg == "--details") details = true;
-        else if (arg == "--recursive") recursive = true;
+        if (arg == "-d" || arg == "--details") options.details = true;
+        else if (arg == "--recursive") options.recursive = true;
+        else if (arg == "--hidden") options.hidden = true;
         else break;
     }
 
@@ -212,10 +228,11 @@ int main(int argc, char **argv) {
     SeenFiles seen;
     for (int i = first; i < argc; ++i) {
         const fs::path path = argv[i];
+        if (!options.hidden && isHidden(path)) continue;
         std::error_code error;
         if (fs::is_directory(path, error)) {
-            if (!scanDirectory(path, recursive, details, seen)) result = 1;
-        } else if (!checkFile(path, details, seen)) {
+            if (!scanDirectory(path, options, seen)) result = 1;
+        } else if (!checkFile(path, options.details, seen)) {
             result = 1;
         }
     }

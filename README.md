@@ -44,6 +44,11 @@ Use `--recursive` to include subdirectories. Scans match `.mkv` regardless
 of case and skip symbolic links. You can mix directories and individual
 files. Explicit files are checked regardless of extension.
 
+By default, CheckMkv skips files and directories whose names start with
+a dot, including those in explicit paths. Use `--hidden` to include them.
+For example, `checkmkv --recursive --hidden .` includes hidden files and
+descends into hidden subdirectories.
+
 Each run checks a file only once, even if it appears through hard links,
 explicit symbolic links, repeated arguments or overlapping directory scans.
 The output shows the first path checked.
