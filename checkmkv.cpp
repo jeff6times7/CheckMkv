@@ -1,18 +1,173 @@
+#include <matroskaattachedfile.h>
+#include <matroskachapter.h>
+#include <matroskachapteredition.h>
+#include <matroskaattachments.h>
+#include <matroskachapters.h>
 #include <matroskafile.h>
+#include <matroskaproperties.h>
+#include <matroskatag.h>
+#include <tdebuglistener.h>
 #include <tfilestream.h>
+#include <tpropertymap.h>
+#include <cctype>
+#include <filesystem>
 #include <iostream>
+#include <string>
+#include <string_view>
+
+namespace fs = std::filesystem;
+
+class Diagnostics : public TagLib::DebugListener {
+public:
+    void printMessage(const TagLib::String &message) override {
+        // Bound the output even if a malformed file triggers repeated errors.
+        if (count++ < 20) messages += "  " + message.to8Bit(true);
+        else if (count == 21) messages += "  Further TagLib messages omitted.\n";
+    }
+
+    std::string messages;
+    unsigned count = 0;
+};
+
+static void printDetails(const TagLib::Matroska::File &mkv) {
+    if (const auto *p = mkv.audioProperties()) {
+        std::cout << "  Document type: " << p->docType() << " (version " << p->docTypeVersion() << ")\n"
+                  << "  Segment title: " << p->title() << '\n'
+                  << "  Duration: " << p->lengthInMilliseconds() << " ms\n"
+                  << "  Bitrate: " << p->bitrate() << " kb/s\n"
+                  << "  Audio codec: " << p->codecName() << '\n'
+                  << "  Sample rate: " << p->sampleRate() << " Hz\n"
+                  << "  Channels: " << p->channels() << '\n'
+                  << "  Bits per sample: " << p->bitsPerSample() << '\n';
+    }
+
+    const auto properties = mkv.properties();
+    for (const auto &[name, values] : properties)
+        for (const auto &value : values)
+            std::cout << "  Property " << name << ": " << value << '\n';
+
+    if (const auto *tag = mkv.tag(false)) {
+        for (const auto &item : tag->simpleTagsList()) {
+            std::cout << "  Tag " << item.name() << " [target=" << item.targetTypeValue();
+            if (item.trackUid()) std::cout << " track=" << item.trackUid();
+            if (item.editionUid()) std::cout << " edition=" << item.editionUid();
+            if (item.chapterUid()) std::cout << " chapter=" << item.chapterUid();
+            if (item.attachmentUid()) std::cout << " attachment=" << item.attachmentUid();
+            if (!item.language().isEmpty()) std::cout << " language=" << item.language();
+            std::cout << " default=" << item.defaultLanguageFlag() << "]: ";
+            if (item.type() == TagLib::Matroska::SimpleTag::BinaryType)
+                std::cout << '<' << item.toByteVector().size() << " binary bytes>";
+            else
+                std::cout << item.toString();
+            std::cout << '\n';
+        }
+    }
+
+    if (const auto *chapters = mkv.chapters()) {
+        for (const auto &edition : chapters->chapterEditionList()) {
+            std::cout << "  Edition " << edition.uid() << " default=" << edition.isDefault()
+                      << " ordered=" << edition.isOrdered() << '\n';
+            for (const auto &chapter : edition.chapterList()) {
+                std::cout << "    Chapter " << chapter.uid() << " start=" << chapter.timeStart()
+                          << " ns end=" << chapter.timeEnd() << " ns hidden=" << chapter.isHidden() << '\n';
+                for (const auto &display : chapter.displayList())
+                    std::cout << "      [" << display.language() << "] " << display.string() << '\n';
+            }
+        }
+    }
+
+    if (const auto *attachments = mkv.attachments()) {
+        for (const auto &file : attachments->attachedFileList()) {
+            std::cout << "  Attachment " << file.uid() << ": " << file.fileName()
+                      << " (" << file.mediaType() << ", " << file.data().size() << " bytes)";
+            if (!file.description().isEmpty()) std::cout << " " << file.description();
+            std::cout << '\n';
+        }
+    }
+}
+
+static bool checkFile(const fs::path &path, bool details) {
+    Diagnostics diagnostics;
+    TagLib::setDebugListener(&diagnostics);
+    TagLib::FileStream stream(path.c_str(), true);
+    TagLib::Matroska::File mkv(&stream);
+    bool valid = mkv.isValid();
+
+    std::cout << (valid ? "VALID   " : "INVALID ")
+              << path.c_str() << '\n';
+
+    if (details) {
+        if (!valid)
+            std::cout << (stream.isOpen() ? "  File opened. TagLib rejected the Matroska data.\n"
+                                          : "  Could not open file for reading.\n");
+        std::cout << diagnostics.messages;
+
+        if (valid) {
+            printDetails(mkv);
+        } else if (stream.isOpen() && stream.length() > 512 * 1024) {
+            // TagLib 2.3.2 limits Fast scans to 512 KiB and can skip cues.
+            // Keep the original verdict even if this recovers metadata.
+            TagLib::FileStream retry(path.c_str(), true);
+            TagLib::Matroska::File fast(&retry, true, TagLib::AudioProperties::Fast);
+            if (fast.isValid()) {
+                std::cout << "  Partial metadata from TagLib's fast scan:\n";
+                printDetails(fast);
+            }
+        }
+    }
+    TagLib::setDebugListener(nullptr);
+    return valid;
+}
+
+static bool scanDirectory(const fs::path &dir, bool recursive, bool details) {
+    bool valid = true;
+    std::error_code error;
+    fs::directory_iterator it(dir, error), end;
+    for (; it != end; it.increment(error)) {
+        const auto &path = it->path();
+        const auto status = it->symlink_status(error);
+        if (error) {
+            std::cerr << path.string() << ": " << error.message() << '\n';
+            valid = false;
+        } else if (recursive && fs::is_directory(status)) {
+            if (!scanDirectory(path, recursive, details)) valid = false;
+        } else if (fs::is_regular_file(status)) {
+            auto ext = path.extension().string();
+            for (char &c : ext) c = std::tolower(static_cast<unsigned char>(c));
+            if (ext == ".mkv" && !checkFile(path, details)) valid = false;
+        }
+    }
+    if (error) {
+        std::cerr << dir.string() << ": " << error.message() << '\n';
+        return false;
+    }
+    return valid;
+}
 
 int main(int argc, char **argv) {
+    bool details = false;
+    bool recursive = false;
+    int first = 1;
+    for (; first < argc; ++first) {
+        const std::string_view arg = argv[first];
+        if (arg == "--") {
+            ++first;
+            break;
+        }
+        if (arg == "-d" || arg == "--details") details = true;
+        else if (arg == "--recursive") recursive = true;
+        else break;
+    }
+
     int result = 0;
-    for (int i = 1; i < argc; ++i) {
-        TagLib::FileStream stream(argv[i], true);
-        TagLib::Matroska::File mkv(&stream);
-        bool valid = mkv.isValid();
-
-        std::cout << (valid ? "VALID   " : "INVALID ")
-                  << argv[i] << '\n';
-
-        if (!valid) result = 1;
+    for (int i = first; i < argc; ++i) {
+        const fs::path path = argv[i];
+        std::error_code error;
+        if (fs::is_directory(path, error)) {
+            if (!scanDirectory(path, recursive, details)) result = 1;
+        } else if (!checkFile(path, details)) {
+            result = 1;
+        }
     }
     return result;
 }

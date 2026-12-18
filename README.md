@@ -30,12 +30,44 @@ To build on another machine, copy `Makefile` and `checkmkv.cpp` into a
 fresh directory and run `make` there. CMake caches absolute paths, so
 leave the generated `local/` directory behind.
 
-## Check files
+## Check files and directories
 
 ```sh
 ~/bin/checkmkv "/path/to/first movie.mkv" "/path/to/second movie.mkv"
+~/bin/checkmkv "/path/to/movies"
+~/bin/checkmkv --recursive --details "/path/to/movies" "another movie.mkv"
 ```
 
-The exit status is 1 if any file is invalid and 0 otherwise.
+By default, CheckMkv checks only files directly inside each directory.
+Use `--recursive` to include subdirectories. Scans match `.mkv` regardless
+of case and skip symbolic links. You can mix directories and individual
+files. Explicit files are checked regardless of extension.
+
+The exit status is 1 if any file is invalid or a scan fails, and 0 otherwise.
 An `INVALID` result from TagLib alone does not prove the video is damaged
 or unplayable.
+
+## Show Matroska details
+
+```sh
+~/bin/checkmkv --details "first movie.mkv" "second movie.mkv"
+```
+
+Use `-d` or `--details` before the files. Each valid file's status line
+is followed by the document type and version, segment title, duration,
+bitrate, audio properties, and any tags, chapters and attachments.
+TagLib may return empty strings or zeros for unavailable properties.
+
+`Property` lines show TagLib's normalized metadata. `Tag` lines show
+Matroska simple tags with their numeric target type, applicable UIDs,
+language and default flag. The same value can appear in both views.
+Binary tags and attachments show byte counts instead of their contents.
+
+For invalid files, details distinguish an open failure from a parser
+failure and include TagLib's diagnostics. For files larger than 512 KiB
+that opened but failed parsing, CheckMkv also tries TagLib's fast scan.
+This can skip the cue index and recover partial metadata. The original
+`INVALID` result and exit status 1 still apply.
+
+Use `--` before the first
+filename to stop option parsing, for example `checkmkv -d -- -d`.

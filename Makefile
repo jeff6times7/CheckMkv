@@ -18,12 +18,12 @@ $(ARCHIVE):
 	echo "$(SHA256)  $@.part" | shasum -a 256 -c -
 	mv "$@.part" "$@"
 
-$(LIB): $(ARCHIVE)
+$(LIB): $(ARCHIVE) Makefile
 	tar -xzf "$<" -C local
 	cmake -S local/$(TAGLIB) -B local/build-$(VERSION) -G Ninja \
 		-DCMAKE_INSTALL_PREFIX="$(CURDIR)/local" -DCMAKE_INSTALL_LIBDIR=lib \
 		-DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
-		-DBUILD_BINDINGS=OFF -DCMAKE_BUILD_TYPE=Release
+		-DBUILD_BINDINGS=OFF -DCMAKE_BUILD_TYPE=Release -DTRACE_IN_RELEASE=ON
 	cmake --build local/build-$(VERSION) --parallel $(JOBS) --target install
 
 checkmkv: checkmkv.cpp $(LIB) Makefile
