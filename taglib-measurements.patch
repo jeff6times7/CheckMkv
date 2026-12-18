@@ -8,7 +8,76 @@
  #include "ebmlmasterelement.h"
  #include "ebmlvoidelement.h"
  #include "ebmlutils.h"
-@@ -109,6 +110,11 @@
+@@ -101,5 +102,67 @@
++namespace {
++const char *sectionName(EBML::Element::Id id)
++{
++  using Id = EBML::Element::Id;
++  switch(id) {
++  case Id::EBMLHeader: return "EBML header";
++  case Id::MkSeekHead: return "SeekHead";
++  case Id::MkInfo: return "Info";
++  case Id::MkTracks: return "Tracks";
++  case Id::MkCues: return "Cues";
++  case Id::MkTags: return "Tags";
++  case Id::MkAttachments: return "Attachments";
++  case Id::MkChapters: return "Chapters";
++  default: return "Unknown section";
++  }
++}
++
++// Reuse TagLib's element types, retaining only the current ancestry.
++bool countSection(File &file, offset_t end, int depth, CheckMkv::SectionCount &count)
++{
++  if(depth > 64)
++    return false;
++  while(file.tell() < end) {
++    const auto start = file.tell();
++    auto child = EBML::Element::factory(file, end);
++    if(!child || file.tell() <= start || child->getDataSize() < 0 ||
++       child->getDataSize() > end - file.tell())
++      return false;
++    const auto next = file.tell() + child->getDataSize();
++    ++count.elements;
++    if(depth == 0 && child->getId() == EBML::Element::Id::MkCuePoint)
++      ++count.cuePoints;
++    if(dynamic_cast<EBML::MasterElement *>(child.get())) {
++      if(!countSection(file, next, depth + 1, count))
++        return false;
++    }
++    else {
++      child->skipData(file);
++    }
++    if(file.tell() != next)
++      return false;
++  }
++  return file.tell() == end;
++}
++}
++
+ bool EBML::MasterElement::read(File &file, int depth)
+ {
+   unsigned int elementCount = 0;
+-  return read(file, depth, elementCount);
++  auto *m = CheckMkv::current;
++  if(!m || m->overLimit.name)
++    return read(file, depth, elementCount);
++
++  const auto start = file.tell();
++  const bool result = read(file, depth, elementCount);
++  if(m->elements.value > 50000) {
++    auto &count = m->overLimit;
++    count.name = sectionName(id);
++    const auto resume = file.tell();
++    CheckMkv::current = nullptr;
++    file.seek(start);
++    count.complete = file.tell() == start && countSection(file, start + dataSize, 0, count);
++    file.seek(resume);
++    CheckMkv::current = m;
++  }
++  return result;
+ }
+@@ -109,6 +172,11 @@
    static constexpr int MAX_EBML_DEPTH = 64;
    static constexpr int MAX_EBML_ELEMENT_COUNT = 50000;
    static constexpr int MAX_EBML_ELEMENT_COUNT_PER_LEVEL = 50000;
@@ -20,7 +89,7 @@
    if(depth > MAX_EBML_DEPTH) {
      debug("EBML: Maximum nesting depth exceeded");
      return false;
-@@ -116,6 +122,11 @@
+@@ -116,6 +184,11 @@
    const offset_t maxOffset = file.tell() + dataSize;
    std::unique_ptr<Element> element;
    while((element = findNextElement(file, maxOffset))) {

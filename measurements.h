@@ -10,7 +10,15 @@ struct Peak {
     }
 };
 
+struct SectionCount {
+    const char *name = nullptr;
+    long long elements = 0;
+    long long cuePoints = 0;
+    bool complete = false;
+};
+
 struct Measurements {
+    SectionCount overLimit;
     Peak elements, children, depth, idBytes, sizeBytes, seekHeads, scanWindow;
     std::set<long long> floatSizes;
 };

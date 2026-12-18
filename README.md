@@ -85,6 +85,12 @@ not every element in the file. Counts include the candidate that triggered
 a limit. For example, 50001 against a limit of 50,000 means TagLib found
 one more element than allowed and stopped that read.
 
+When a section exceeds the element limit, `--details` names the section
+and separately counts its elements, including nested elements. For Cues,
+it also reports the number of cue points. This pass reads element headers
+and skips payloads. If it cannot finish, the total is shown as unavailable.
+The extra count does not change TagLib's verdict or the exit status.
+
 For invalid files, details distinguish an open failure from a parser
 failure and include TagLib's diagnostics. A fast retry has its own
 measurements and shows its segment scan window in bytes.
