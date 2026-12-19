@@ -1,7 +1,7 @@
 # CheckMkv
 
 CheckMkv opens each file read-only and reports whether TagLib accepts it
-as a Matroska file. It uses TagLib 2.3.2 to match Gerbera on tower04.
+as a Matroska file. By default it uses TagLib 2.3.2 to match Gerbera on tower04.
 
 ## Build and install
 
@@ -11,7 +11,7 @@ From the project directory on macOS or Linux, run
 make
 ```
 
-The first build downloads TagLib from taglib.org, verifies its SHA-256
+The first default build downloads TagLib from taglib.org, verifies its SHA-256
 checksum and builds it as a static library. The archive, source, build
 files, headers and library stay in `local/`. Subsequent builds reuse them
 offline. Make creates `~/bin` if needed and installs `~/bin/checkmkv`,
@@ -24,10 +24,18 @@ and zlib development headers. No system TagLib installation is needed.
 | --- | --- |
 | `make` or `make install` | Build and install in `~/bin`. |
 | `make build` | Build `./checkmkv` without installing it. |
+| `make VERSION=master build` | Build `./checkmkv` against the latest TagLib master. |
+| `make VERSION=master` | Build and install that version in `~/bin`. |
 | `make clean` | Remove `./checkmkv` and `local/`. Keep the installed command. |
 
+With `VERSION=master`, Make uses Git to clone or update
+[TagLib](https://github.com/taglib/taglib.git) and its submodules in
+`local/taglib-git`. Each invocation checks GitHub for updates. The two
+builds are cached separately, so `make build` switches back to 2.3.2
+without a clean. Upstream parser changes may require updating the patches.
+
 To build on another machine, copy `Makefile`, `checkmkv.cpp`,
-`measurements.h` and `taglib-measurements.patch` into a
+`measurements.h` and all three `taglib-*.patch` files into a
 fresh directory and run `make` there. CMake caches absolute paths, so
 leave the generated `local/` directory behind.
 
@@ -84,6 +92,10 @@ changing TagLib's checks. They describe the metadata TagLib examined,
 not every element in the file. Counts include the candidate that triggered
 a limit. For example, 50001 against a limit of 50,000 means TagLib found
 one more element than allowed and stopped that read.
+
+On current TagLib master, sections share an element budget based on file
+size. `--details` shows the cumulative peak and the budget TagLib calculated.
+The per-parent limit still applies separately.
 
 When a section exceeds the element limit, `--details` names the section
 and separately counts its elements, including nested elements. For Cues,

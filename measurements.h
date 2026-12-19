@@ -19,6 +19,7 @@ struct SectionCount {
 
 struct Measurements {
     SectionCount overLimit;
+    long long elementLimit = -1;
     Peak elements, children, depth, idBytes, sizeBytes, seekHeads, scanWindow;
     std::set<long long> floatSizes;
 };

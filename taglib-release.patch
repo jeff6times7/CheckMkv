@@ -1,0 +1,49 @@
+--- a/ebmlmasterelement.cpp
++++ b/ebmlmasterelement.cpp
+@@ -148,5 +148,21 @@
+ bool EBML::MasterElement::read(File &file, int depth)
+ {
+   unsigned int elementCount = 0;
+-  return read(file, depth, elementCount);
++  auto *m = CheckMkv::current;
++  if(!m || m->overLimit.name)
++    return read(file, depth, elementCount);
++
++  const auto start = file.tell();
++  const bool result = read(file, depth, elementCount);
++  if(m->elements.value > 50000) {
++    auto &count = m->overLimit;
++    count.name = sectionName(id);
++    const auto resume = file.tell();
++    CheckMkv::current = nullptr;
++    file.seek(start);
++    count.complete = file.tell() == start && countSection(file, start + dataSize, 0, count);
++    file.seek(resume);
++    CheckMkv::current = m;
++  }
++  return result;
+ }
+@@ -156,6 +172,11 @@
+   static constexpr int MAX_EBML_DEPTH = 64;
+   static constexpr int MAX_EBML_ELEMENT_COUNT = 50000;
+   static constexpr int MAX_EBML_ELEMENT_COUNT_PER_LEVEL = 50000;
++  if(auto *m = CheckMkv::current) {
++    m->depth.observe(depth);
++    m->elements.observe(elementCount);
++    m->children.observe(elements.size());
++  }
+   if(depth > MAX_EBML_DEPTH) {
+     debug("EBML: Maximum nesting depth exceeded");
+     return false;
+@@ -163,6 +184,11 @@
+   const offset_t maxOffset = file.tell() + dataSize;
+   std::unique_ptr<Element> element;
+   while((element = findNextElement(file, maxOffset))) {
++    // Include the candidate that triggered a limit, before TagLib rejects it.
++    if(auto *m = CheckMkv::current) {
++      m->elements.observe(elementCount + 1);
++      m->children.observe(elements.size() + 1);
++    }
+     if(elementCount >= MAX_EBML_ELEMENT_COUNT ||
+        elements.size() >= MAX_EBML_ELEMENT_COUNT_PER_LEVEL) {
+       debug("EBML: Maximum element count exceeded");

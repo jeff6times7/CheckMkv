@@ -32,13 +32,16 @@ static void printMeasurements(const CheckMkv::Measurements &m, bool fast = false
     };
 
     std::cout << (fast ? "  Fast scan measurements:\n" : "  Parser measurements:\n");
-    peak("Peak elements per recursive read", m.elements, "50,000");
+    if (m.elementLimit >= 0)
+        peak("Peak elements across sections", m.elements, std::to_string(m.elementLimit).c_str());
+    else
+        peak("Peak elements per recursive read", m.elements, "50,000");
     const auto &section = m.overLimit;
     if (section.name) {
         std::cout << "    Section exceeding element limit: " << section.name << '\n';
         if (section.complete) {
             std::cout << "    Total elements in " << section.name << ": " << section.elements
-                      << " (limit 50,000)\n";
+                      << (m.elementLimit >= 0 ? "\n" : " (limit 50,000)\n");
             if (section.cuePoints) std::cout << "    Cue points: " << section.cuePoints << '\n';
         } else {
             std::cout << "    Total elements unavailable (incomplete section scan)\n";
